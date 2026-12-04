@@ -751,13 +751,6 @@ local function topBtn(text, x, color)
 end
 local closeBtn = topBtn("X", -38, Color3.fromRGB(190, 50, 60))
 local miniBtn = topBtn("-", -72, OFFC)
-
-local search = mk("TextBox", top, {
-	Size = UDim2.new(0, 130, 0, 26), Position = UDim2.new(1, -214, 0.5, -13),
-	BackgroundColor3 = CARD, Text = "", PlaceholderText = "Search", PlaceholderColor3 = SUB,
-	TextColor3 = TXT, Font = Enum.Font.Gotham, TextSize = 12, ClearTextOnFocus = false, ZIndex = 5,
-})
-corner(search, 8); stroke(search, LINE)
 makeDraggable(top, main)
 
 local side = mk("Frame", mainClip, {Position = UDim2.new(0, 0, 0, 46), Size = UDim2.new(0, 54, 1, -46), BackgroundColor3 = SIDE, BorderSizePixel = 0, ZIndex = 2})
@@ -917,7 +910,7 @@ end, "AutoSuperBerry")
 setBerrySwitchUI = function(state, runCallback) applyBerrySwitch(state, runCallback or false) end
 toggleSetters.AutoSuperBerry = function(state) applyBerrySwitch(state, true) end
 
--- Navigasi & Tombol Logo D
+-- Navigasi Halaman
 local pages = {pageFeat, pageBuy, pageClaim, pageAuto}
 local function selectPage(i)
 	for j, p in ipairs(pages) do p.Visible = (j == i) end
@@ -932,32 +925,51 @@ walletBtn.MouseButton1Click:Connect(function() selectPage(3) end)
 profileBtn.MouseButton1Click:Connect(function() selectPage(4) end)
 selectPage(1)
 
-local bar = mk("Frame", gui, {Size = UDim2.new(0, 54, 0, 54), Position = UDim2.new(0, 12, 0.4, 0), BackgroundColor3 = Color3.fromRGB(8, 10, 20), BorderSizePixel = 0})
-corner(bar, 15); stroke(bar, ACCENT, 1.5)
-if dAsset then
-	mk("ImageLabel", bar, {BackgroundTransparency = 1, Image = dAsset, ScaleType = Enum.ScaleType.Fit, Size = UDim2.new(1, -10, 1, -10), Position = UDim2.new(0, 5, 0, 5)})
-else
-	local t = label(bar, "D", 26, TXT, Enum.Font.GothamBlack); t.Size = UDim2.new(1, 0, 1, 0); t.TextXAlignment = Enum.TextXAlignment.Center
-end
-makeDraggable(bar, bar, function() main.Visible = not main.Visible end)
-miniBtn.MouseButton1Click:Connect(function() main.Visible = false end)
-closeBtn.MouseButton1Click:Connect(function() getgenv().DignoStopAll(); gui:Destroy() end)
+-- ===== SEARCH BAR & DROPDOWN =====
+local searchPopupRef = nil
+local function setupSearch()
+	local search = mk("TextBox", top, {
+		Size = UDim2.new(0, 130, 0, 26), Position = UDim2.new(1, -214, 0.5, -13),
+		BackgroundColor3 = CARD, Text = "", PlaceholderText = "Search", PlaceholderColor3 = SUB,
+		TextColor3 = TXT, Font = Enum.Font.Gotham, TextSize = 12, ClearTextOnFocus = false, ZIndex = 5,
+	})
+	corner(search, 8); stroke(search, LINE)
 
--- ===== AUTO LOAD CONFIG =====
-local saved = loadConfigData()
-if saved then
-	isApplyingConfig = true
-	for key, val in pairs(saved) do
-		if type(val) == "boolean" and configState[key] ~= nil then configState[key] = val end
-	end
-	task.spawn(function()
-		task.wait(0.35)
-		for key, fn in pairs(toggleSetters) do
-			if configState[key] == true then pcall(fn, true); task.wait(0.1) end
+	local popup = mk("ScrollingFrame", main, {
+		Position = UDim2.new(1, -244, 0, 44), Size = UDim2.new(0, 232, 0, 176),
+		BackgroundColor3 = TOP, BorderSizePixel = 0, ScrollBarThickness = 3,
+		ScrollBarImageColor3 = ACCENT, AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(0, 0, 0, 0), Visible = false, ZIndex = 20,
+	})
+	corner(popup, 10); stroke(popup, ACCENT, 1.2)
+	mk("UIListLayout", popup, {Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder})
+	mk("UIPadding", popup, {PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6)})
+	searchPopupRef = popup
+
+	local pageMeta = {
+		{page = pageFeat, name = "Fitur", icon = "gear"},
+		{page = pageBuy,  name = "Shop",  icon = "cart"},
+		{page = pageClaim,name = "Wallet",icon = "wallet"},
+		{page = pageAuto, name = "AUTO MATION", icon = "profile"},
+	}
+
+	local function clearPopup()
+		for _, ch in ipairs(popup:GetChildren()) do
+			if ch:IsA("GuiObject") then ch:Destroy() end
 		end
-		isApplyingConfig = false
-		saveConfig()
-	end)
-end
+	end
 
-print("DIGNO aktif. Klik logo D untuk membuka.")
+	local function refresh()
+		local q = string.lower((search.Text or ""):match("^%s*(.-)%s*$") or "")
+		clearPopup()
+		if q == "" or not main.Visible then popup.Visible = false; return end
+
+		local matches, seen = {}, {}
+		for idx, meta in ipairs(pageMeta) do
+			for _, desc in ipairs(meta.page:GetDescendants()) do
+				if desc:IsA("Frame") or desc:IsA("TextButton") then
+					local blob, title = {}, nil
+					for _, child in ipairs(desc:GetDescendants()) do
+						if child:IsA("TextLabel") or child:IsA("TextButton") then
+							local tr = (tostring(child.Text or "")):match("^%s*(.-)%s*$") or ""
+							if tr ~= "" and not string.find(string.lower(tr), "^status:", 1, true) and not string.find(string.lower(tr),
