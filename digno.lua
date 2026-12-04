@@ -972,4 +972,103 @@ local function setupSearch()
 					for _, child in ipairs(desc:GetDescendants()) do
 						if child:IsA("TextLabel") or child:IsA("TextButton") then
 							local tr = (tostring(child.Text or "")):match("^%s*(.-)%s*$") or ""
-							if tr ~= "" and not string.find(string.lower(tr), "^status:", 1, true) and not string.find(string.lower(tr),
+							if tr ~= "" and not string.find(string.lower(tr), "^status:", 1, true) and not string.find(string.lower(tr), "^terakhir:", 1, true) then
+								table.insert(blob, string.lower(tr))
+								if not title and #tr >= 2 and #tr <= 36 and not string.find(tr, "\n", 1, true) then title = tr end
+							end
+						end
+					end
+					local fullBlob = string.lower(meta.name .. " " .. table.concat(blob, " "))
+					if title and string.find(fullBlob, q, 1, true) then
+						local key = tostring(idx) .. ":" .. string.lower(title)
+						if not seen[key] then
+							seen[key] = true
+							table.insert(matches, {title = title, sub = meta.name, icon = meta.icon, pageIdx = idx, target = desc})
+						end
+					end
+				end
+			end
+		end
+
+		if #matches == 0 then
+			local empty = label(popup, "Tidak ditemukan: " .. search.Text, 11, SUB)
+			empty.Size = UDim2.new(1, -8, 0, 30); empty.ZIndex = 21
+			popup.Size = UDim2.new(0, 232, 0, 42); popup.Visible = true
+			return
+		end
+
+		for i, item in ipairs(matches) do
+			local btn = mk("TextButton", popup, {
+				Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = CARD, Text = "",
+				AutoButtonColor = false, LayoutOrder = i, ZIndex = 21,
+			})
+			corner(btn, 8); stroke(btn, LINE, 1)
+			local ic = mk("Frame", btn, {Size = UDim2.new(0, 26, 0, 26), Position = UDim2.new(0, 6, 0.5, -13), BackgroundColor3 = SELBG, BorderSizePixel = 0, ZIndex = 22})
+			corner(ic, 7)
+			if item.icon == "profile" then drawProfile(ic, 16, WHITE)
+			elseif item.icon == "cart" then drawCart(ic, 16, WHITE)
+			elseif item.icon == "wallet" then drawWallet(ic, 16, WHITE, SELBG)
+			else drawGear(ic, 16, WHITE, SELBG) end
+
+			local tl = label(btn, item.title, 12, WHITE, Enum.Font.GothamBold)
+			tl.Position = UDim2.new(0, 38, 0, 4); tl.Size = UDim2.new(1, -44, 0, 15); tl.ZIndex = 22
+			local sl = label(btn, item.sub, 10, SUB)
+			sl.Position = UDim2.new(0, 38, 0, 20); sl.Size = UDim2.new(1, -44, 0, 14); sl.ZIndex = 22
+
+			btn.MouseButton1Click:Connect(function()
+				selectPage(item.pageIdx)
+				local pObj = pageMeta[item.pageIdx].page
+				task.defer(function()
+					if pObj:IsA("ScrollingFrame") and item.target:IsA("GuiObject") then
+						local y = math.max(0, item.target.AbsolutePosition.Y - pObj.AbsolutePosition.Y + pObj.CanvasPosition.Y - 8)
+						pObj.CanvasPosition = Vector2.new(0, math.min(y, math.max(0, pObj.AbsoluteCanvasSize.Y - pObj.AbsoluteSize.Y)))
+					end
+				end)
+				search.Text = ""; popup.Visible = false; clearPopup()
+			end)
+		end
+		popup.Size = UDim2.new(0, 232, 0, math.min(184, (#matches * 42) + 12))
+		popup.Visible = true
+	end
+
+	search:GetPropertyChangedSignal("Text"):Connect(refresh)
+	search.Focused:Connect(refresh)
+end
+setupSearch()
+
+-- Tombol Logo D & Tombol Atas
+local bar = mk("Frame", gui, {Size = UDim2.new(0, 54, 0, 54), Position = UDim2.new(0, 12, 0.4, 0), BackgroundColor3 = Color3.fromRGB(8, 10, 20), BorderSizePixel = 0})
+corner(bar, 15); stroke(bar, ACCENT, 1.5)
+if dAsset then
+	mk("ImageLabel", bar, {BackgroundTransparency = 1, Image = dAsset, ScaleType = Enum.ScaleType.Fit, Size = UDim2.new(1, -10, 1, -10), Position = UDim2.new(0, 5, 0, 5)})
+else
+	local t = label(bar, "D", 26, TXT, Enum.Font.GothamBlack); t.Size = UDim2.new(1, 0, 1, 0); t.TextXAlignment = Enum.TextXAlignment.Center
+end
+makeDraggable(bar, bar, function()
+	main.Visible = not main.Visible
+	if not main.Visible and searchPopupRef then searchPopupRef.Visible = false end
+end)
+miniBtn.MouseButton1Click:Connect(function()
+	main.Visible = false
+	if searchPopupRef then searchPopupRef.Visible = false end
+end)
+closeBtn.MouseButton1Click:Connect(function() getgenv().DignoStopAll(); gui:Destroy() end)
+
+-- ===== AUTO LOAD CONFIG =====
+local saved = loadConfigData()
+if saved then
+	isApplyingConfig = true
+	for key, val in pairs(saved) do
+		if type(val) == "boolean" and configState[key] ~= nil then configState[key] = val end
+	end
+	task.spawn(function()
+		task.wait(0.35)
+		for key, fn in pairs(toggleSetters) do
+			if configState[key] == true then pcall(fn, true); task.wait(0.1) end
+		end
+		isApplyingConfig = false
+		saveConfig()
+	end)
+end
+
+print("DIGNO aktif. Klik logo D untuk membuka.")
