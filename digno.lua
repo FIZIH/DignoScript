@@ -8,6 +8,7 @@ local VU = game:GetService("VirtualUser")
 local GuiService = game:GetService("GuiService")
 local TeleportService = game:GetService("TeleportService")
 local RS = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
 local LP = Players.LocalPlayer
 local PlayerGui = LP:WaitForChild("PlayerGui")
 
@@ -100,6 +101,60 @@ local function makeDraggable(handle, target, onClick)
 			end
 		end
 	end)
+end
+
+-- ===== AUTO SAVE & AUTO LOAD CONFIG =====
+local CONFIG_PATH = "Digno/config_" .. tostring(LP.UserId) .. ".json"
+local isApplyingConfig = false
+
+local configState = {
+	BoostFPS = false,
+	AntiAFK = false,
+	AutoRejoin = false,
+	StrongAntiDeteksi = false,
+	AutoBuyEgg = false,
+	AutoBuyGear = false,
+	AutoClaimMoney = false,
+	Fishing = false,
+	AutoSuperBerry = false,
+}
+
+local function ensureDignoFolder()
+	if typeof(isfolder) == "function" and typeof(makefolder) == "function" then
+		local okF, exists = pcall(isfolder, "Digno")
+		if okF and not exists then
+			pcall(makefolder, "Digno")
+		end
+	end
+end
+
+local function saveConfig()
+	if isApplyingConfig then return end
+	if typeof(writefile) ~= "function" then return end
+	ensureDignoFolder()
+	pcall(function()
+		local encoded = HttpService:JSONEncode(configState)
+		writefile(CONFIG_PATH, encoded)
+	end)
+end
+
+local function loadConfigData()
+	if typeof(isfile) ~= "function" or typeof(readfile) ~= "function" then
+		return nil
+	end
+	local okF, exists = pcall(isfile, CONFIG_PATH)
+	if not okF or not exists then return nil end
+
+	local okR, raw = pcall(readfile, CONFIG_PATH)
+	if not okR or type(raw) ~= "string" or raw == "" then return nil end
+
+	local okD, decoded = pcall(function()
+		return HttpService:JSONDecode(raw)
+	end)
+	if okD and type(decoded) == "table" then
+		return decoded
+	end
+	return nil
 end
 
 -- ===== IKON =====
@@ -993,13 +1048,13 @@ local function enableFish()
 end
 
 -- ===== FITUR 7: AUTO SUPER BERRY (JARAK JAUH + VALIDASI BUFF + STOP DI MAX CAP 1T) =====
-local BERRY_DURATION_SEC = 900 -- 1 buah = 15 menit (900 detik)
+local BERRY_DURATION_SEC = 900
 local BERRY_CHECK_STEP_SEC = 1
-local BERRY_MAX_BOARD_CAP = 1000000000000 -- 1,000,000,000,000 (1T) max cap papan
+local BERRY_MAX_BOARD_CAP = 1000000000000
 local berryRun = 0
 local setBerryStatus = function(_) end
 local setBerryLast = function(_) end
-local setBerrySwitchUI = function(_) end
+local setBerrySwitchUI = function(_, _) end
 
 local berryEnv = (typeof(getgenv) == "function" and getgenv()) or _G
 if berryEnv.LastBerryUserId ~= LP.UserId then
@@ -1179,7 +1234,7 @@ local function disableSuperBerry()
 	berryRun += 1
 	berryEnv.AutoSuperBerry = false
 	berryEnv.AutoSuperBerryRun = berryRun
-	pcall(setBerrySwitchUI, false)
+	pcall(setBerrySwitchUI, false, false)
 	setBerryStatus("Status: nonaktif")
 end
 
@@ -1187,7 +1242,7 @@ local function stopSuperBerryAtMaxCap()
 	berryRun += 1
 	berryEnv.AutoSuperBerry = false
 	berryEnv.AutoSuperBerryRun = berryRun
-	pcall(setBerrySwitchUI, false)
+	pcall(setBerrySwitchUI, false, false)
 	setBerryLast("Terakhir: dihentikan (papan >= 1,000,000,000,000)")
 	setBerryStatus("Status: stop total (max cap 1T tercapai)")
 end
@@ -1204,7 +1259,7 @@ local function enableSuperBerry()
 	local my = berryRun
 	berryEnv.AutoSuperBerry = true
 	berryEnv.AutoSuperBerryRun = my
-	pcall(setBerrySwitchUI, true)
+	pcall(setBerrySwitchUI, true, false)
 	local function alive() return berryRun == my and berryEnv.AutoSuperBerry end
 
 	setBerryStatus("Status: memantau durasi & max cap 1T...")
@@ -1397,7 +1452,9 @@ local content = mk("Frame", mainClip, {
 	BackgroundTransparency = 1, ZIndex = 2,
 })
 
-local function makeSwitch(parent, pos, onChange)
+local toggleSetters = {}
+
+local function makeSwitch(parent, pos, onChange, configKey)
 	local on = false
 	local track = mk("TextButton", parent, {
 		Text = "", AutoButtonColor = false, Size = UDim2.new(0, 46, 0, 24),
@@ -1409,16 +1466,30 @@ local function makeSwitch(parent, pos, onChange)
 		Position = UDim2.new(0, 2, 0.5, -10),
 	})
 	corner(knob, 10)
+
 	local function setVisual(state)
 		on = state and true or false
 		tween(track, {BackgroundColor3 = on and ACCENT or OFFC})
 		tween(knob, {Position = on and UDim2.new(1, -22, 0.5, -10) or UDim2.new(0, 2, 0.5, -10)})
 	end
+
+	local function applyState(state, runCallback)
+		local target = state and true or false
+		setVisual(target)
+		if configKey then
+			configState[configKey] = target
+			saveConfig()
+		end
+		if runCallback and onChange then
+			onChange(target)
+		end
+	end
+
 	track.MouseButton1Click:Connect(function()
-		setVisual(not on)
-		onChange(on)
+		applyState(not on, true)
 	end)
-	return setVisual
+
+	return applyState
 end
 
 -- ===== HALAMAN 1: FITUR (gear) =====
@@ -1443,31 +1514,39 @@ local body = mk("ScrollingFrame", card1, {
 })
 mk("UIListLayout", body, {SortOrder = Enum.SortOrder.LayoutOrder})
 
-local function addToggleRow(text, sub, onChange)
+local function addToggleRow(text, sub, onChange, configKey)
 	local row = mk("Frame", body, {Size = UDim2.new(1, 0, 0, 50), BackgroundTransparency = 1})
 	row.LayoutOrder = #body:GetChildren()
 	mk("Frame", row, {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1), BackgroundColor3 = LINE, BackgroundTransparency = 0.5, BorderSizePixel = 0})
 
 	local l = label(row, text, 14, TXT) l.Size = UDim2.new(0.7, 0, 0, 24); l.Position = UDim2.new(0, 6, 0, 6)
 	local s = label(row, sub, 11, SUB) s.Size = UDim2.new(0.7, 0, 0, 16); s.Position = UDim2.new(0, 6, 0, 28)
-	makeSwitch(row, UDim2.new(1, -54, 0.5, -12), function(on)
+
+	local applyFn = makeSwitch(row, UDim2.new(1, -54, 0.5, -12), function(on)
 		s.Text = sub .. (on and " [aktif]" or "")
 		onChange(on)
-	end)
+	end, configKey)
+
+	if configKey then
+		toggleSetters[configKey] = function(state)
+			s.Text = sub .. (state and " [aktif]" or "")
+			applyFn(state, true)
+		end
+	end
 end
 
 addToggleRow("Boost FPS", "Hapus efek, texture, bayangan", function(on)
 	if on then enableBoost() else disableBoost() end
-end)
+end, "BoostFPS")
 addToggleRow("Anti AFK", "Cegah kick karena diam 20 menit", function(on)
 	if on then enableAfk() else disableAfk() end
-end)
+end, "AntiAFK")
 addToggleRow("Auto Rejoin", "Masuk ulang saat disconnect", function(on)
 	if on then enableRejoin() else disableRejoin() end
-end)
+end, "AutoRejoin")
 addToggleRow("Strong Anti Deteksi", "Nonaktifkan script deteksi spesifik (aman)", function(on)
 	if on then enableAntiDetect() else disableAntiDetect() end
-end)
+end, "StrongAntiDeteksi")
 
 -- ===== HALAMAN 2: AUTO BUY EGG + AUTO BUY GEAR DI BAWAHNYA =====
 local pageBuy = mk("ScrollingFrame", content, {
@@ -1527,7 +1606,7 @@ lastLb.TextWrapped = true; lastLb.TextYAlignment = Enum.TextYAlignment.Top
 setBuyStatus = function(t) statusLb.Text = t end
 setBuyLast = function(t) lastLb.Text = t end
 
-makeSwitch(buyRow, UDim2.new(1, -46, 0.5, -12), function(on)
+local applyBuySwitch = makeSwitch(buyRow, UDim2.new(1, -46, 0.5, -12), function(on)
 	getgenv().AutoBuyEgg = on
 	if on then
 		setBuyLast("Terakhir: -")
@@ -1536,7 +1615,11 @@ makeSwitch(buyRow, UDim2.new(1, -46, 0.5, -12), function(on)
 		disableBuy()
 		setBuyStatus("Status: nonaktif")
 	end
-end)
+end, "AutoBuyEgg")
+
+toggleSetters.AutoBuyEgg = function(state)
+	applyBuySwitch(state, true)
+end
 
 -- Kartu Auto Buy Gear di bawah Auto Buy Egg
 local gearLineCount = #GEAR_ORDER + 1
@@ -1571,13 +1654,17 @@ local gearRowTitle = label(gearRow, "Auto Buy Gear", 14, WHITE, Enum.Font.Gotham
 gearRowTitle.Position = UDim2.new(0, 28, 0, 0)
 gearRowTitle.Size = UDim2.new(1, -82, 1, 0)
 
-makeSwitch(gearRow, UDim2.new(1, -46, 0.5, -12), function(on)
+local applyGearSwitch = makeSwitch(gearRow, UDim2.new(1, -46, 0.5, -12), function(on)
 	if on then
 		enableGearBuy()
 	else
 		disableGearBuy()
 	end
-end)
+end, "AutoBuyGear")
+
+toggleSetters.AutoBuyGear = function(state)
+	applyGearSwitch(state, true)
+end
 
 mk("Frame", gearCard, {
 	Name = "GearDivider",
@@ -1637,14 +1724,18 @@ claimLastLb.TextWrapped = true; claimLastLb.TextYAlignment = Enum.TextYAlignment
 setClaimStatus = function(t) claimStatusLb.Text = t end
 setClaimLast = function(t) claimLastLb.Text = t end
 
-makeSwitch(claimRow, UDim2.new(1, -46, 0.5, -12), function(on)
+local applyClaimSwitch = makeSwitch(claimRow, UDim2.new(1, -46, 0.5, -12), function(on)
 	if on then
 		setClaimLast("Terakhir: -")
 		enableClaim()
 	else
 		disableClaim()
 	end
-end)
+end, "AutoClaimMoney")
+
+toggleSetters.AutoClaimMoney = function(state)
+	applyClaimSwitch(state, true)
+end
 
 -- ===== HALAMAN 4: AUTO MATION (profil manusia) =====
 local pageAuto = mk("ScrollingFrame", content, {
@@ -1681,13 +1772,17 @@ fishStatusLb.Position = UDim2.new(0, 16, 0, 84); fishStatusLb.Size = UDim2.new(1
 
 setFishStatus = function(t) fishStatusLb.Text = t end
 
-makeSwitch(fishRow, UDim2.new(1, -46, 0.5, -12), function(on)
+local applyFishSwitch = makeSwitch(fishRow, UDim2.new(1, -46, 0.5, -12), function(on)
 	if on then
 		enableFish()
 	else
 		disableFish()
 	end
-end)
+end, "Fishing")
+
+toggleSetters.Fishing = function(state)
+	applyFishSwitch(state, true)
+end
 
 -- Kartu Auto Super Berry di bagian AUTO MATION (ikon profil)
 local berryCard = mk("Frame", pageAuto, {
@@ -1722,14 +1817,22 @@ berryLastLb.TextWrapped = true; berryLastLb.TextYAlignment = Enum.TextYAlignment
 setBerryStatus = function(t) berryStatusLb.Text = t end
 setBerryLast = function(t) berryLastLb.Text = t end
 
-setBerrySwitchUI = makeSwitch(berryRow, UDim2.new(1, -46, 0.5, -12), function(on)
+local applyBerrySwitch = makeSwitch(berryRow, UDim2.new(1, -46, 0.5, -12), function(on)
 	if on then
 		setBerryLast("Terakhir: -")
 		enableSuperBerry()
 	else
 		disableSuperBerry()
 	end
-end)
+end, "AutoSuperBerry")
+
+setBerrySwitchUI = function(state, runCallback)
+	applyBerrySwitch(state, runCallback or false)
+end
+
+toggleSetters.AutoSuperBerry = function(state)
+	applyBerrySwitch(state, true)
+end
 
 -- ===== PINDAH HALAMAN =====
 local pages = {pageFeat, pageBuy, pageClaim, pageAuto}
@@ -1980,6 +2083,33 @@ closeBtn.MouseButton1Click:Connect(function()
 	getgenv().DignoStopAll()
 	gui:Destroy()
 end)
+
+-- ===== AUTO LOAD CONFIG SAAT STARTUP =====
+local function applySavedConfig()
+	local saved = loadConfigData()
+	if not saved then return end
+
+	isApplyingConfig = true
+	for key, val in pairs(saved) do
+		if type(val) == "boolean" and configState[key] ~= nil then
+			configState[key] = val
+		end
+	end
+
+	task.spawn(function()
+		task.wait(0.35)
+		for key, fn in pairs(toggleSetters) do
+			if configState[key] == true then
+				pcall(fn, true)
+				task.wait(0.1)
+			end
+		end
+		isApplyingConfig = false
+		saveConfig()
+	end)
+end
+
+applySavedConfig()
 
 print("DIGNO aktif. Klik logo D untuk membuka.")
 
