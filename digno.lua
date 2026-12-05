@@ -246,12 +246,39 @@ local function enableBoost()
 	pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
 end
 
-local afkConn = nil
-local function disableAfk() if afkConn then afkConn:Disconnect() afkConn = nil end end
+local afkRun, afkConn = 0, nil
+local function disableAfk()
+	afkRun += 1
+	if afkConn then afkConn:Disconnect() afkConn = nil end
+end
+local function pulseActivity()
+	pcall(function()
+		VU:CaptureController()
+		VU:ClickButton2(Vector2.new())
+	end)
+	pcall(function()
+		local cam = workspace.CurrentCamera
+		if cam then
+			local oldCf = cam.CFrame
+			cam.CFrame = oldCf * CFrame.Angles(0, math.rad(0.5), 0)
+			task.wait(0.05)
+			cam.CFrame = oldCf
+		end
+	end)
+end
 local function enableAfk()
 	disableAfk()
+	afkRun += 1
+	local my = afkRun
 	afkConn = LP.Idled:Connect(function()
-		pcall(function() VU:CaptureController(); VU:ClickButton2(Vector2.new()) end)
+		if afkRun == my then pulseActivity() end
+	end)
+	task.spawn(function()
+		while afkRun == my do
+			task.wait(900) -- setiap 15 menit kirim sinyal aktivitas ringan
+			if afkRun ~= my then break end
+			pulseActivity()
+		end
 	end)
 end
 
