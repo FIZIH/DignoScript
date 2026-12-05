@@ -662,42 +662,49 @@ local function disableSuperBerry()
 	berryRun += 1; berryEnv.AutoSuperBerry = false; berryEnv.AutoSuperBerryRun = berryRun
 	pcall(setBerrySwitchUI, false, false); setBerryStatus("Status: nonaktif")
 end
-local function stopSuperBerryAtMaxCap()
-	berryRun += 1; berryEnv.AutoSuperBerry = false; berryEnv.AutoSuperBerryRun = berryRun
-	pcall(setBerrySwitchUI, false, false)
-	setBerryLast("Terakhir: dihentikan (papan >= 1,000,000,000,000)")
-	setBerryStatus("Status: stop total (max cap 1T tercapai)")
-end
 local function enableSuperBerry()
 	disableSuperBerry()
-	if isBoardMaxCapReached() then stopSuperBerryAtMaxCap(); return end
 	berryRun += 1; local my = berryRun
 	berryEnv.AutoSuperBerry = true; berryEnv.AutoSuperBerryRun = my
 	pcall(setBerrySwitchUI, true, false)
 	setBerryStatus("Status: memantau durasi & max cap 1T...")
 	task.spawn(function()
 		while berryRun == my and berryEnv.AutoSuperBerry do
-			if isBoardMaxCapReached() then stopSuperBerryAtMaxCap(); break end
+			if isBoardMaxCapReached() then
+				setBerryLast("Terakhir: jeda (papan >= 1,000,000,000,000)")
+				setBerryStatus("Status: jeda max cap 1T (menunggu di-claim...)")
+				while berryRun == my and berryEnv.AutoSuperBerry and isBoardMaxCapReached() do
+					task.wait(1)
+				end
+				if berryRun ~= my or not berryEnv.AutoSuperBerry then break end
+				setBerryStatus("Status: papan < 1T, melanjutkan...")
+			end
+
 			local c = LP.Character or LP.CharacterAdded:Wait()
 			c:WaitForChild("HumanoidRootPart", 15)
 			if berryRun ~= my or not berryEnv.AutoSuperBerry then break end
-			if isBoardMaxCapReached() then stopSuperBerryAtMaxCap(); break end
+
+			if isBoardMaxCapReached() then continue end
+
 			if getRemainingBerrySeconds() > 0 then
 				berryEnv.SuperBerryVerified = true
 				while berryRun == my and berryEnv.AutoSuperBerry and getRemainingBerrySeconds() > 0 do
-					if isBoardMaxCapReached() then stopSuperBerryAtMaxCap(); return end
+					if isBoardMaxCapReached() then break end
 					local cur = getRemainingBerrySeconds()
 					setBerryStatus(string.format("Status: aktif (sisa %02d:%02d)", math.floor(cur / 60), cur % 60))
 					task.wait(1)
 				end
 			end
+
 			if berryRun ~= my or not berryEnv.AutoSuperBerry then break end
-			if isBoardMaxCapReached() then stopSuperBerryAtMaxCap(); break end
+			if isBoardMaxCapReached() then continue end
+
 			berryEnv.SuperBerryVerified = false; berryEnv.SuperBerryExpireAt = 0
 			setBerryStatus("Status: memakai 1 Super Berry jarak jauh...")
 			local okUse, usedName, confirmedSec = useSuperBerryRemoteDistance()
 			if berryRun ~= my or not berryEnv.AutoSuperBerry then break end
-			if isBoardMaxCapReached() then stopSuperBerryAtMaxCap(); break end
+			if isBoardMaxCapReached() then continue end
+
 			if okUse and confirmedSec > 0 then
 				berryEnv.SuperBerryVerified = true; berryEnv.SuperBerryExpireAt = os.time() + confirmedSec
 				setBerryLast("Terakhir: 1x " .. tostring(usedName or "SuperBerry") .. " (terkonfirmasi)")
@@ -898,7 +905,7 @@ corner(berryCard, 12); stroke(berryCard, LINE)
 local berryRow = mk("Frame", berryCard, {Position = UDim2.new(0, 16, 0, 14), Size = UDim2.new(1, -32, 0, 42), BackgroundTransparency = 1})
 mk("Frame", berryRow, {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1), BackgroundColor3 = LINE, BackgroundTransparency = 0.5, BorderSizePixel = 0})
 local berryRowLbl = label(berryRow, "Auto Super Berry", 14, TXT, Enum.Font.GothamSemibold); berryRowLbl.Size = UDim2.new(0.65, 0, 1, 0)
-local berryNote = label(berryCard, "15m/buah • stop total jika papan >= 1,000,000,000,000 (1T)", 10, NOTEBLUE, Enum.Font.Gotham); berryNote.Position = UDim2.new(0, 16, 0, 62); berryNote.Size = UDim2.new(1, -32, 0, 16); berryNote.TextWrapped = true
+local berryNote = label(berryCard, "15m/buah • jeda otomatis jika papan >= 1,000,000,000,000 (1T)", 10, NOTEBLUE, Enum.Font.Gotham); berryNote.Position = UDim2.new(0, 16, 0, 62); berryNote.Size = UDim2.new(1, -32, 0, 16); berryNote.TextWrapped = true
 local berryStatusLb = label(berryCard, "Status: nonaktif", 12, TXT); berryStatusLb.Position = UDim2.new(0, 16, 0, 84); berryStatusLb.Size = UDim2.new(1, -32, 0, 20)
 local berryLastLb = label(berryCard, "Terakhir: -", 12, SUB); berryLastLb.Position = UDim2.new(0, 16, 0, 108); berryLastLb.Size = UDim2.new(1, -32, 0, 24); berryLastLb.TextWrapped = true
 setBerryStatus = function(t) berryStatusLb.Text = t end; setBerryLast = function(t) berryLastLb.Text = t end
@@ -972,8 +979,9 @@ local function setupSearch()
 					for _, child in ipairs(desc:GetDescendants()) do
 						if child:IsA("TextLabel") or child:IsA("TextButton") then
 							local tr = (tostring(child.Text or "")):match("^%s*(.-)%s*$") or ""
-							if tr ~= "" and not string.find(string.lower(tr), "^status:", 1, true) and not string.find(string.lower(tr), "^terakhir:", 1, true) then
-								table.insert(blob, string.lower(tr))
+							local lowerTr = string.lower(tr)
+							if tr ~= "" and string.sub(lowerTr, 1, 7) ~= "status:" and string.sub(lowerTr, 1, 9) ~= "terakhir:" then
+								table.insert(blob, lowerTr)
 								if not title and #tr >= 2 and #tr <= 36 and not string.find(tr, "\n", 1, true) then title = tr end
 							end
 						end
